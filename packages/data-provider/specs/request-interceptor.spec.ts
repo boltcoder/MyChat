@@ -76,6 +76,12 @@ function setTrackedWindowLocation(overrides: Partial<Location>) {
 }
 
 describe('axios 401 interceptor — cookie-session redirect to SPA login', () => {
+  it('sets axios.defaults.withCredentials to true for cookie-session auth', () => {
+    // Set at module load in src/request.ts; the entire cookie-session auth flow
+    // depends on this flag so the httpOnly session cookie is sent on every request.
+    expect(axios.defaults.withCredentials).toBe(true);
+  });
+
   it('redirects to /login?redirect_to=... on a 401 from a regular API request', async () => {
     expect.assertions(1);
     const hrefWrites = setTrackedWindowLocation({

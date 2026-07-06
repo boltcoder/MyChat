@@ -186,8 +186,12 @@ const AuthContextProvider = ({
           storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
         navigate(redirect, { replace: true });
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         // 401 → the request interceptor redirects to the SPA login route.
+        if ((error as { response?: { status?: number } })?.response?.status === 401) {
+          return;
+        }
+        doSetError((error as Error).message);
       });
     return () => {
       cancelled = true;

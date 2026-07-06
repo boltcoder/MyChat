@@ -47,8 +47,12 @@ jobs:
 
       - name: Sync hashed assets to S3 (long max-age)
         run: |
+          # No --delete: a client with a cached stale index.html may still reference
+          # old hashed assets (browser HTTP cache / CDN edge cache). Removing them
+          # breaks that client's SPA boot. Old assets accumulate one set per deploy;
+          # bound storage cost with an S3 bucket lifecycle rule that expires objects
+          # under assets/ after a grace period (e.g., 30 days).
           aws s3 sync client/dist/ "s3://${{ vars.S3_BUCKET }}/" \
-            --delete \
             --exclude "index.html" \
             --exclude "sw.js" \
             --exclude "sw-heal.js" \

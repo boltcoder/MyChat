@@ -1,9 +1,18 @@
 import { useRecoilValue } from 'recoil';
 import { useQuery } from '@tanstack/react-query';
+import { z } from 'zod';
 import { QueryKeys, dataService } from 'librechat-data-provider';
 import type { QueryObserverResult, UseQueryOptions } from '@tanstack/react-query';
 import type t from 'librechat-data-provider';
 import store from '~/store';
+
+const startupConfigRuntimeSchema = z
+  .object({
+    appTitle: z.string().min(1),
+    interface: z.object({}).passthrough(),
+    modelSpecs: z.object({ list: z.array(z.unknown()).optional() }).passthrough(),
+  })
+  .passthrough();
 
 export const useGetEndpointsQuery = <TData = t.TEndpointsConfig>(
   config?: UseQueryOptions<t.TEndpointsConfig, unknown, TData>,
@@ -61,11 +70,11 @@ export const useGetStartupConfig = (
   return useQuery<t.TStartupConfig>(
     startupConfigKey(!!user, options?.context),
     () =>
-      fetch('/config.json').then((r) => {
+      fetch('/config.json').then(async (r) => {
         if (!r.ok) {
           throw new Error(`Failed to load config.json: ${r.status}`);
         }
-        return r.json() as Promise<t.TStartupConfig>;
+        return startupConfigRuntimeSchema.parse(await r.json()) as t.TStartupConfig;
       }),
     {
       staleTime: Infinity,
