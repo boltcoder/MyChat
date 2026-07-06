@@ -240,6 +240,8 @@ export type StartupConfigOptions = {
   context?: config.StartupConfigContext;
 };
 
+// Unused by the SPA: useGetStartupConfig now fetches the static /config.json
+// served from the CDN. Retained for upstream rebase hygiene.
 export const getStartupConfig = (
   options?: StartupConfigOptions,
 ): Promise<

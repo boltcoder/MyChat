@@ -60,7 +60,13 @@ export const useGetStartupConfig = (
   const user = useRecoilValue<t.TUser | undefined>(store.user);
   return useQuery<t.TStartupConfig>(
     startupConfigKey(!!user, options?.context),
-    () => dataService.getStartupConfig({ context: options?.context }),
+    () =>
+      fetch('/config.json').then((r) => {
+        if (!r.ok) {
+          throw new Error(`Failed to load config.json: ${r.status}`);
+        }
+        return r.json() as Promise<t.TStartupConfig>;
+      }),
     {
       staleTime: Infinity,
       refetchOnWindowFocus: false,
