@@ -9,6 +9,7 @@ import {
   createPayload,
   ApprovalEvents,
   removeNullishValues,
+  buildLoginRedirectUrl,
 } from 'librechat-data-provider';
 import type {
   Agents,
@@ -241,24 +242,11 @@ export default function useSSE(
     sse.addEventListener('error', async (e: MessageEvent) => {
       /* @ts-ignore */
       if (e.responseCode === 401) {
-        /* token expired, refresh and retry */
-        try {
-          const refreshResponse = await request.refreshToken();
-          const token = refreshResponse?.token ?? '';
-          if (!token) {
-            throw new Error('Token refresh failed.');
-          }
-          sse.headers = {
-            'Content-Type': 'application/json',
-          };
-
-          request.dispatchTokenUpdatedEvent(token);
-          sse.stream();
-          return;
-        } catch (error) {
-          /* token refresh failed, continue handling the original 401 */
-          console.log(error);
-        }
+        /* session expired — redirect to login (cookie carries auth, no token to refresh) */
+        sse.close();
+        resetLive({ ...submission, userMessage });
+        window.location.assign(buildLoginRedirectUrl());
+        return;
       }
 
       console.log('error in server stream.');

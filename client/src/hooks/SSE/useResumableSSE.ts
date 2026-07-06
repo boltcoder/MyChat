@@ -15,6 +15,7 @@ import {
   ApprovalEvents,
   ViolationTypes,
   removeNullishValues,
+  buildLoginRedirectUrl,
 } from 'librechat-data-provider';
 import type {
   Agents,
@@ -1036,21 +1037,16 @@ export default function useResumableSSE(
           return;
         }
 
-        // Check for 401 and try to refresh token (same pattern as useSSE)
+        // Session expired (401). The cookie carries auth with withCredentials;
+        // there is no in-memory token to refresh. The SSE 401 is not seen by
+        // the axios interceptor (sse.js uses its own XHR), so redirect to the
+        // SPA login route explicitly.
         if (responseCode === 401) {
-          try {
-            const refreshResponse = await request.refreshToken();
-            const newToken = refreshResponse?.token ?? '';
-            if (!newToken) {
-              throw new Error('Token refresh failed.');
-            }
-            sse.headers = {};
-            request.dispatchTokenUpdatedEvent(newToken);
-            sse.stream();
-            return;
-          } catch (error) {
-            logger.log('ResumableSSE', 'Token refresh failed:', error);
-          }
+          sse.close();
+          removeActiveJob(currentStreamId);
+          resetLive({ ...currentSubmission, userMessage });
+          window.location.assign(buildLoginRedirectUrl());
+          return;
         }
 
         /**
