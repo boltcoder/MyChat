@@ -101,6 +101,7 @@ export default function useSSE(
     const sse = new SSE(payloadData.server, {
       payload: JSON.stringify(payload),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      withCredentials: true,
     });
 
     sse.addEventListener('attachment', (e: MessageEvent) => {

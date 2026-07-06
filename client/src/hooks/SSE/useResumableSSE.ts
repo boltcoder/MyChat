@@ -646,6 +646,7 @@ export default function useResumableSSE(
       const sse = new SSE(url, {
         headers: { Authorization: `Bearer ${token}` },
         method: 'GET',
+        withCredentials: true,
       });
       sseRef.current = sse;
 
