@@ -10,12 +10,7 @@ import {
 import { debounce } from 'lodash';
 import { useRecoilState, useSetRecoilState } from 'recoil';
 import { useNavigate } from 'react-router-dom';
-import {
-  apiBaseUrl,
-  SystemRoles,
-  request,
-  isSystemRoleName,
-} from 'librechat-data-provider';
+import { apiBaseUrl, SystemRoles, request, isSystemRoleName } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import {
@@ -211,7 +206,15 @@ const AuthContextProvider = ({
     if (error != null && error && isAuthenticated) {
       doSetError(undefined);
     }
-  }, [isAuthenticated, userQuery.data, userQuery.isError, userQuery.error, error, setUser, doSetError]);
+  }, [
+    isAuthenticated,
+    userQuery.data,
+    userQuery.isError,
+    userQuery.error,
+    error,
+    setUser,
+    doSetError,
+  ]);
 
   const memoedValue = useMemo(
     () => ({
@@ -229,16 +232,7 @@ const AuthContextProvider = ({
       isAuthenticated,
     }),
 
-    [
-      user,
-      error,
-      isAuthenticated,
-      userRole,
-      adminRole,
-      isCustomRole,
-      userRoleName,
-      customRole,
-    ],
+    [user, error, isAuthenticated, userRole, adminRole, isCustomRole, userRoleName, customRole],
   );
 
   return <AuthContext.Provider value={memoedValue}>{children}</AuthContext.Provider>;

@@ -14,10 +14,7 @@ export const resources = {
   en: { translation: translationEn },
 } as const;
 
-const localeLoaders: Record<
-  string,
-  () => Promise<{ default: TranslationResource }>
-> = {};
+const localeLoaders: Record<string, () => Promise<{ default: TranslationResource }>> = {};
 
 const localeByLowercase = supportedLocales.reduce<Record<string, SupportedLocale>>(
   (acc, locale) => {
