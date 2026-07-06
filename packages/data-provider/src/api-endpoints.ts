@@ -9,10 +9,10 @@ if (
   (process as typeof process & { browser?: boolean }).browser === true
 ) {
   // process is only available in node context, or process.browser is true in client-side code
-  // This is to ensure that the BASE_URL is set correctly based on the <base>
-  // element in the HTML document, if it exists.
-  const baseEl = document.querySelector('base');
-  BASE_URL = baseEl?.getAttribute('href') || '/';
+  // This is to ensure that the BASE_URL is set correctly based on the VITE_API_ORIGIN
+  // build-time env var, if it is set.
+  const API_ORIGIN = import.meta.env.VITE_API_ORIGIN || '';
+  BASE_URL = API_ORIGIN;
 }
 
 if (BASE_URL && BASE_URL.endsWith('/')) {

@@ -39,6 +39,8 @@ jest.mock('sse.js', () => ({
   }),
 }));
 
+const SSEMock = jest.requireMock('sse.js').SSE as jest.Mock;
+
 const mockSetQueryData = jest.fn();
 const mockGetQueryData = jest.fn();
 const mockInvalidateQueries = jest.fn();
@@ -1695,6 +1697,32 @@ describe('useResumableSSE - 404 error path', () => {
         }),
       }),
     );
+    unmount();
+  });
+});
+
+describe('useResumableSSE — SSE constructor credentials (U1/U2 regression)', () => {
+  beforeEach(() => {
+    mockSSEInstances.length = 0;
+    (request.post as jest.Mock).mockReset();
+    (request.post as jest.Mock).mockResolvedValue({ streamId: 'stream-123' });
+  });
+
+  it('constructs the SSE with withCredentials: true and no Authorization header', async () => {
+    const submission = buildSubmission();
+    const chatHelpers = buildChatHelpers();
+
+    const { unmount } = renderHook(() => useResumableSSE(submission, chatHelpers));
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(SSEMock).toHaveBeenCalledTimes(1);
+    expect(SSEMock.mock.calls[0][1]).toEqual(
+      expect.objectContaining({ withCredentials: true }),
+    );
+    expect(SSEMock.mock.calls[0][1].headers).not.toHaveProperty('Authorization');
     unmount();
   });
 });

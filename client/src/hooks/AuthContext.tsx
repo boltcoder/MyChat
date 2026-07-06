@@ -13,7 +13,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   apiBaseUrl,
   SystemRoles,
-  setTokenHeader,
+  request,
   isSystemRoleName,
   buildLoginRedirectUrl,
 } from 'librechat-data-provider';
@@ -24,7 +24,6 @@ import {
   useGetUserQuery,
   useLoginUserMutation,
   useLogoutUserMutation,
-  useRefreshTokenMutation,
 } from '~/data-provider';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
 import { SESSION_KEY, isSafeRedirect, getPostLoginRedirect } from '~/utils';
@@ -47,7 +46,6 @@ const AuthContextProvider = ({
   const isExternalRedirectRef = useRef(false);
   const [user, setUser] = useRecoilState(store.user);
   const logoutRedirectRef = useRef<string | undefined>(undefined);
-  const [token, setToken] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const setQueriesEnabled = useSetRecoilState<boolean>(store.queriesEnabled);
@@ -70,10 +68,8 @@ const AuthContextProvider = ({
   const setUserContext = useMemo(
     () =>
       debounce((userContext: TUserContext) => {
-        const { token, isAuthenticated, user, redirect } = userContext;
+        const { isAuthenticated, user, redirect } = userContext;
         setUser(user);
-        setToken(token);
-        setTokenHeader(token);
         setIsAuthenticated(isAuthenticated);
         if (isAuthenticated) {
           setQueriesEnabled(true);
@@ -102,13 +98,13 @@ const AuthContextProvider = ({
 
   const loginUser = useLoginUserMutation({
     onSuccess: (data: t.TLoginResponse) => {
-      const { user, token, twoFAPending, tempToken } = data;
+      const { user, twoFAPending, tempToken } = data;
       if (twoFAPending) {
         navigate(`/login/2fa?tempToken=${tempToken}`, { replace: true });
         return;
       }
       setError(undefined);
-      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new' });
+      setUserContext({ token: undefined, isAuthenticated: true, user, redirect: '/c/new' });
     },
     onError: (error: TResError | unknown) => {
       const resError = error as TResError;
@@ -132,7 +128,6 @@ const AuthContextProvider = ({
          * setUserContext is debounced (50ms) and won't fire before page unload, so clear the
          * axios Authorization header synchronously to prevent in-flight requests. */
         isExternalRedirectRef.current = true;
-        setTokenHeader(undefined);
         window.location.replace(data.redirect);
         return;
       }
@@ -153,7 +148,6 @@ const AuthContextProvider = ({
       });
     },
   });
-  const refreshToken = useRefreshTokenMutation();
 
   const logout = useCallback(
     (redirect?: string) => {
@@ -165,61 +159,54 @@ const AuthContextProvider = ({
     [logoutUser],
   );
 
-  const userQuery = useGetUserQuery({ enabled: !!(token ?? '') });
+  const userQuery = useGetUserQuery({ enabled: isAuthenticated });
 
   const login = (data: t.TLoginUser) => {
     loginUser.mutate(data);
   };
 
-  const silentRefresh = useCallback(() => {
-    if (authConfig?.test === true) {
-      console.log('Test mode. Skipping silent refresh.');
-      return;
-    }
+  // On boot, check the backend session endpoint. The httpOnly cookie travels with
+  // `withCredentials`; a 200 means authenticated, a 401 means the request interceptor
+  // redirects to the SPA login route. No in-memory token, no silent refresh.
+  useEffect(() => {
     if (isExternalRedirectRef.current) {
       return;
     }
-    refreshToken.mutate(undefined, {
-      onSuccess: (data: t.TRefreshTokenResponse | undefined) => {
-        if (isExternalRedirectRef.current) {
+    if (authConfig?.test === true) {
+      return;
+    }
+    let cancelled = false;
+    request
+      .get(`${apiBaseUrl()}/api/auth/session`)
+      .then(() => {
+        if (cancelled) {
           return;
         }
-        const { user, token = '' } = data ?? {};
-        if (token) {
-          const storedRedirect = sessionStorage.getItem(SESSION_KEY);
-          sessionStorage.removeItem(SESSION_KEY);
-          const baseUrl = apiBaseUrl();
-          const rawPath = window.location.pathname;
-          const strippedPath =
-            baseUrl && (rawPath === baseUrl || rawPath.startsWith(baseUrl + '/'))
-              ? rawPath.slice(baseUrl.length) || '/'
-              : rawPath;
-          const currentUrl = `${strippedPath}${window.location.search}`;
-          const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
-          const redirect =
-            storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
-          setUserContext({ user, token, isAuthenticated: true, redirect });
+        setIsAuthenticated(true);
+        setQueriesEnabled(true);
+        const storedRedirect = sessionStorage.getItem(SESSION_KEY);
+        sessionStorage.removeItem(SESSION_KEY);
+        const currentUrl = `${window.location.pathname}${window.location.search}`;
+        const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
+        const redirect =
+          storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
+        navigate(redirect, { replace: true });
+      })
+      .catch((error: unknown) => {
+        // 401 → the request interceptor redirects to the SPA login route.
+        if ((error as { response?: { status?: number } })?.response?.status === 401) {
           return;
         }
-        console.log('Token is not present. User is not authenticated.');
-        if (authConfig?.test === true) {
-          return;
-        }
-        navigate(buildLoginRedirectUrl());
-      },
-      onError: (error) => {
-        if (isExternalRedirectRef.current) {
-          return;
-        }
-        console.log('refreshToken mutation error:', error);
-        if (authConfig?.test === true) {
-          return;
-        }
-        navigate(buildLoginRedirectUrl());
-      },
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- deps are stable at mount; adding refreshToken causes infinite re-fire
-  }, []);
+        // Non-401 (e.g. 502 backend unreachable, network error) → navigate to
+        // /login so the user sees the login page with an error instead of a
+        // blank screen (Root returns null when !isAuthenticated).
+        doSetError((error as Error).message);
+        navigate(buildLoginRedirectUrl(), { replace: true });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authConfig?.test, navigate, setQueriesEnabled]);
 
   useEffect(() => {
     if (isExternalRedirectRef.current) {
@@ -229,48 +216,24 @@ const AuthContextProvider = ({
       setUser(userQuery.data);
     } else if (userQuery.isError) {
       doSetError((userQuery.error as Error).message);
-      navigate(buildLoginRedirectUrl(), { replace: true });
     }
     if (error != null && error && isAuthenticated) {
       doSetError(undefined);
     }
-    if (token == null || !token || !isAuthenticated) {
-      silentRefresh();
-    }
   }, [
-    token,
     isAuthenticated,
     userQuery.data,
     userQuery.isError,
     userQuery.error,
     error,
     setUser,
-    navigate,
-    silentRefresh,
-    setUserContext,
+    doSetError,
   ]);
-
-  useEffect(() => {
-    const handleTokenUpdate = (event: CustomEvent<string>) => {
-      console.log('tokenUpdated event received event');
-      setUserContext({
-        token: event.detail,
-        isAuthenticated: true,
-        user: user,
-      });
-    };
-
-    window.addEventListener('tokenUpdated', handleTokenUpdate as EventListener);
-
-    return () => {
-      window.removeEventListener('tokenUpdated', handleTokenUpdate as EventListener);
-    };
-  }, [setUserContext, user]);
 
   const memoedValue = useMemo(
     () => ({
       user,
-      token,
+      token: undefined,
       error,
       login,
       logout,
@@ -283,17 +246,7 @@ const AuthContextProvider = ({
       isAuthenticated,
     }),
 
-    [
-      user,
-      error,
-      isAuthenticated,
-      token,
-      userRole,
-      adminRole,
-      isCustomRole,
-      userRoleName,
-      customRole,
-    ],
+    [user, error, isAuthenticated, userRole, adminRole, isCustomRole, userRoleName, customRole],
   );
 
   return <AuthContext.Provider value={memoedValue}>{children}</AuthContext.Provider>;

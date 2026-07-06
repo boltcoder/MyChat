@@ -9,6 +9,7 @@ import {
   createPayload,
   ApprovalEvents,
   removeNullishValues,
+  buildLoginRedirectUrl,
 } from 'librechat-data-provider';
 import type {
   Agents,
@@ -39,7 +40,7 @@ export default function useSSE(
 ) {
   const setActiveRunId = useSetRecoilState(store.activeRunFamily(runIndex));
 
-  const { token, isAuthenticated } = useAuthContext();
+  const { isAuthenticated } = useAuthContext();
   const [completed, setCompleted] = useState(new Set());
   const setAbortScroll = useSetRecoilState(store.abortScrollFamily(runIndex));
   const setShowStopButton = useSetRecoilState(store.showStopButtonByIndex(runIndex));
@@ -100,7 +101,8 @@ export default function useSSE(
 
     const sse = new SSE(payloadData.server, {
       payload: JSON.stringify(payload),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json' },
+      withCredentials: true,
     });
 
     sse.addEventListener('attachment', (e: MessageEvent) => {
@@ -240,25 +242,11 @@ export default function useSSE(
     sse.addEventListener('error', async (e: MessageEvent) => {
       /* @ts-ignore */
       if (e.responseCode === 401) {
-        /* token expired, refresh and retry */
-        try {
-          const refreshResponse = await request.refreshToken();
-          const token = refreshResponse?.token ?? '';
-          if (!token) {
-            throw new Error('Token refresh failed.');
-          }
-          sse.headers = {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
-          };
-
-          request.dispatchTokenUpdatedEvent(token);
-          sse.stream();
-          return;
-        } catch (error) {
-          /* token refresh failed, continue handling the original 401 */
-          console.log(error);
-        }
+        /* session expired — redirect to login (cookie carries auth, no token to refresh) */
+        sse.close();
+        resetLive({ ...submission, userMessage });
+        window.location.assign(buildLoginRedirectUrl());
+        return;
       }
 
       console.log('error in server stream.');

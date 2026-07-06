@@ -1,0 +1,124 @@
+{
+  "appTitle": "MyChat",
+  "socialLogins": [],
+  "interface": {
+    "modelSelect": true,
+    "parameters": true,
+    "presets": true,
+    "multiConvo": true,
+    "bookmarks": false,
+    "memories": false,
+    "prompts": false,
+    "agents": false,
+    "temporaryChat": false,
+    "runCode": false,
+    "webSearch": false,
+    "contextUsage": false,
+    "contextCost": false,
+    "fileSearch": false,
+    "fileCitations": false,
+    "buildInfo": false,
+    "skills": false,
+    "sharedLinks": false,
+    "autoSubmitFromUrl": false,
+    "retainAgentFiles": false,
+    "defaultPinnedTools": [],
+    "mcpServers": {
+      "use": false,
+      "create": false,
+      "share": false,
+      "public": false,
+      "configureObo": false
+    },
+    "remoteAgents": {
+      "use": false,
+      "create": false,
+      "share": false,
+      "public": false
+    },
+    "marketplace": {
+      "use": false
+    },
+    "peoplePicker": {
+      "users": false,
+      "groups": false,
+      "roles": false
+    }
+  },
+  "turnstile": {
+    "siteKey": ""
+  },
+  "balance": {
+    "enabled": false,
+    "startBalance": 0,
+    "autoRefillEnabled": false,
+    "refillIntervalValue": 30,
+    "refillIntervalUnit": "days",
+    "refillAmount": 0
+  },
+  "transactions": {
+    "enabled": false
+  },
+  "discordLoginEnabled": false,
+  "facebookLoginEnabled": false,
+  "githubLoginEnabled": false,
+  "googleLoginEnabled": false,
+  "openidLoginEnabled": false,
+  "appleLoginEnabled": false,
+  "samlLoginEnabled": false,
+  "openidLabel": "",
+  "openidImageUrl": "",
+  "openidAutoRedirect": false,
+  "samlLabel": "",
+  "samlImageUrl": "",
+  "ldap": {
+    "enabled": false
+  },
+  "serverDomain": "",
+  "emailLoginEnabled": true,
+  "registrationEnabled": true,
+  "socialLoginEnabled": false,
+  "passwordResetEnabled": false,
+  "emailEnabled": false,
+  "showBirthdayIcon": false,
+  "helpAndFaqURL": "",
+  "customFooter": "",
+  "modelSpecs": {
+    "enforce": false,
+    "prioritize": true,
+    "list": []
+  },
+  "modelDescriptions": {},
+  "sharedLinksEnabled": false,
+  "publicSharedLinksEnabled": false,
+  "sharedLinksSnapshotFilesEnabled": false,
+  "titleGenerationTiming": "immediate",
+  "analyticsGtmId": "",
+  "rum": {
+    "provider": "hyperdx",
+    "enabled": false,
+    "url": "",
+    "serviceName": "",
+    "authMode": "publicToken"
+  },
+  "bundlerURL": "",
+  "staticBundlerURL": "",
+  "sharePointFilePickerEnabled": false,
+  "sharePointBaseUrl": "",
+  "sharePointPickerGraphScope": "",
+  "sharePointPickerSharePointScope": "",
+  "openidReuseTokens": false,
+  "allowAccountDeletion": false,
+  "minPasswordLength": 8,
+  "webSearch": {},
+  "cloudFront": {},
+  "mcpServers": {},
+  "mcpPlaceholder": "",
+  "conversationImportMaxFileSize": 0,
+  "buildInfo": {
+    "commit": null,
+    "commitShort": null,
+    "branch": null,
+    "buildDate": null
+  }
+}
