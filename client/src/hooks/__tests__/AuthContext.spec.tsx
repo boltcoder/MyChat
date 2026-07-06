@@ -313,9 +313,12 @@ describe('AuthContextProvider — session check post-login redirect', () => {
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
   });
 
-  it('does not navigate when the session check fails (interceptor handles redirect)', async () => {
+  it('does not navigate on 401 session check failure (interceptor handles redirect)', async () => {
     window.history.replaceState({}, '', '/c/some-chat');
-    mockRequestGet.mockRejectedValueOnce(new Error('401'));
+    mockRequestGet.mockRejectedValueOnce({
+      response: { status: 401 },
+      message: 'Request failed with status code 401',
+    });
 
     renderProviderLive();
 
@@ -324,6 +327,22 @@ describe('AuthContextProvider — session check post-login redirect', () => {
     });
 
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('navigates to /login on non-401 session check failure (e.g. backend unreachable)', async () => {
+    window.history.replaceState({}, '', '/c/some-chat');
+    mockRequestGet.mockRejectedValueOnce({
+      response: { status: 502 },
+      message: 'Request failed with status code 502',
+    });
+
+    renderProviderLive();
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(mockNavigate).toHaveBeenCalledWith('/login?redirect_to=%2Fc%2Fsome-chat', { replace: true });
   });
 });
 

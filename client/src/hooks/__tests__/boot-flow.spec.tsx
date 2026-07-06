@@ -155,7 +155,10 @@ describe('boot flow — config.json → session → isAuthenticated (T1 integrat
       status: 200,
       json: () => Promise.resolve({ appTitle: 'MyChat', modelSpecs: { list: [] } }),
     });
-    mockRequestGet.mockRejectedValueOnce(new Error('401'));
+    mockRequestGet.mockRejectedValueOnce({
+      response: { status: 401 },
+      message: 'Request failed with status code 401',
+    });
 
     const { getByTestId } = renderBootFlow({ queriesEnabledInitial: false });
 
@@ -171,5 +174,35 @@ describe('boot flow — config.json → session → isAuthenticated (T1 integrat
     expect(consumer.getAttribute('data-authenticated')).toBe('false');
     expect(consumer.getAttribute('data-queries-enabled')).toBe('false');
     expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('navigates to /login when the session check fails with a non-401 error (e.g. backend unreachable)', async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () => Promise.resolve({ appTitle: 'MyChat', modelSpecs: { list: [] } }),
+    });
+
+    mockRequestGet.mockRejectedValueOnce({
+      response: { status: 502 },
+      message: 'Request failed with status code 502',
+    });
+
+    const { getByTestId } = renderBootFlow({ queriesEnabledInitial: false });
+
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const consumer = getByTestId('boot-consumer');
+    expect(mockRequestGet).toHaveBeenCalledWith('/api/auth/session');
+    expect(consumer.getAttribute('data-authenticated')).toBe('false');
+    expect(consumer.getAttribute('data-queries-enabled')).toBe('false');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockNavigate).toHaveBeenCalledWith('/login', { replace: true });
   });
 });

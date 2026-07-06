@@ -10,7 +10,13 @@ import {
 import { debounce } from 'lodash';
 import { useRecoilState, useSetRecoilState } from 'recoil';
 import { useNavigate } from 'react-router-dom';
-import { apiBaseUrl, SystemRoles, request, isSystemRoleName } from 'librechat-data-provider';
+import {
+  apiBaseUrl,
+  SystemRoles,
+  request,
+  isSystemRoleName,
+  buildLoginRedirectUrl,
+} from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { ReactNode } from 'react';
 import {
@@ -191,7 +197,11 @@ const AuthContextProvider = ({
         if ((error as { response?: { status?: number } })?.response?.status === 401) {
           return;
         }
+        // Non-401 (e.g. 502 backend unreachable, network error) → navigate to
+        // /login so the user sees the login page with an error instead of a
+        // blank screen (Root returns null when !isAuthenticated).
         doSetError((error as Error).message);
+        navigate(buildLoginRedirectUrl(), { replace: true });
       });
     return () => {
       cancelled = true;
