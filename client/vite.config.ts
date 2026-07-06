@@ -118,22 +118,7 @@ export default defineConfig(({ command }) => ({
          * pages stuck on a previous build's purged precache (stale index.html)
          * have no working code of their own to recover with. */
         importScripts: ['sw-heal.js'],
-        runtimeCaching: [
-          {
-            urlPattern: ({ url }) => /\/assets\/locale-[^/]+\.js$/.test(url.pathname),
-            handler: 'StaleWhileRevalidate',
-            options: {
-              cacheName: 'locale-chunks',
-              cacheableResponse: {
-                statuses: [0, 200],
-              },
-              expiration: {
-                maxEntries: 80,
-                maxAgeSeconds: 30 * 24 * 60 * 60,
-              },
-            },
-          },
-        ],
+        runtimeCaching: [],
       },
       includeAssets: [],
       manifest: {
@@ -359,13 +344,6 @@ export default defineConfig(({ command }) => ({
                 }
                 if (normalizedId.includes('/src/polyfills/')) {
                   return 'polyfills';
-                }
-                // Keep lazy-loaded locale files in one chunk per locale.
-                const localeMatch = normalizedId.match(
-                  /\/src\/locales\/([^/]+)\/translation\.json$/,
-                );
-                if (localeMatch) {
-                  return localeMatch[1] === 'en' ? null : `locale-${localeMatch[1]}`;
                 }
                 // Let Rolldown decide automatically for any other files.
                 return null;
