@@ -39,7 +39,7 @@ export default function useSSE(
 ) {
   const setActiveRunId = useSetRecoilState(store.activeRunFamily(runIndex));
 
-  const { token, isAuthenticated } = useAuthContext();
+  const { isAuthenticated } = useAuthContext();
   const [completed, setCompleted] = useState(new Set());
   const setAbortScroll = useSetRecoilState(store.abortScrollFamily(runIndex));
   const setShowStopButton = useSetRecoilState(store.showStopButtonByIndex(runIndex));
@@ -100,7 +100,7 @@ export default function useSSE(
 
     const sse = new SSE(payloadData.server, {
       payload: JSON.stringify(payload),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json' },
       withCredentials: true,
     });
 
@@ -250,7 +250,6 @@ export default function useSSE(
           }
           sse.headers = {
             'Content-Type': 'application/json',
-            Authorization: `Bearer ${token}`,
           };
 
           request.dispatchTokenUpdatedEvent(token);

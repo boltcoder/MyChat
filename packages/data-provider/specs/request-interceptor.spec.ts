@@ -3,15 +3,15 @@
  */
 import axios from 'axios';
 import type { InternalAxiosRequestConfig } from 'axios';
-import { setTokenHeader } from '../src/headers-helpers';
 
 /**
  * The response interceptor in request.ts registers at import time when
  * `typeof window !== 'undefined'` (happy-dom provides window).
  *
- * We use axios's built-in request adapter mock to avoid real HTTP calls,
- * and verify the interceptor's behavior by observing whether a 401 triggers
- * a refresh POST or is immediately rejected.
+ * The cookie-session auth flow: a 401 redirects the browser to the SPA's own
+ * `/login?redirect_to=...` route (a relative path on the SPA origin, NOT the
+ * backend's login URL). The httpOnly cookie carries auth with `withCredentials`;
+ * there is no in-memory token to refresh and no silent refresh on 401.
  *
  * happy-dom is used instead of jsdom because it allows overriding
  * window.location via Object.defineProperty, which jsdom 26+ blocks.
@@ -21,53 +21,11 @@ const mockAdapter = jest.fn();
 let originalAdapter: typeof axios.defaults.adapter;
 let savedLocation: Location;
 
-type RetryableAdapterConfig = InternalAxiosRequestConfig & { _retry?: boolean };
-
-function createAdapterResponse(config: InternalAxiosRequestConfig, data: unknown = {}) {
-  return Promise.resolve({
-    data,
-    status: 200,
-    headers: {},
-    config,
-  });
-}
-
 function create401Error(config: InternalAxiosRequestConfig) {
   return Promise.reject({
     response: { status: 401 },
     config,
   });
-}
-
-function getCallsForUrl(urlPart: string) {
-  return mockAdapter.mock.calls.filter(([config]) => config.url?.includes(urlPart) === true);
-}
-
-function createDeferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason?: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-async function waitForAdapterCall(urlPart: string) {
-  for (let i = 0; i < 10; i++) {
-    if (getCallsForUrl(urlPart).length > 0) {
-      return;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  throw new Error(`Adapter was not called for ${urlPart}`);
-}
-
-function createJwt(expiresAtMs: number) {
-  const payload = Buffer.from(JSON.stringify({ exp: Math.floor(expiresAtMs / 1000) })).toString(
-    'base64url',
-  );
-  return `header.${payload}.signature`;
 }
 
 beforeAll(async () => {
@@ -87,23 +45,14 @@ afterAll(() => {
 });
 
 afterEach(() => {
-  delete axios.defaults.headers.common['Authorization'];
   window.localStorage.clear();
-  delete (window as Window & { __librechatAuthRecovery?: unknown }).__librechatAuthRecovery;
+  delete (window as Window & { __librechatAuthRedirect?: unknown }).__librechatAuthRedirect;
   Object.defineProperty(window, 'location', {
     value: savedLocation,
     writable: true,
     configurable: true,
   });
 });
-
-function setWindowLocation(overrides: Partial<Location>) {
-  Object.defineProperty(window, 'location', {
-    value: { ...window.location, ...overrides },
-    writable: true,
-    configurable: true,
-  });
-}
 
 function setTrackedWindowLocation(overrides: Partial<Location>) {
   let href = overrides.href ?? window.location.href;
@@ -126,307 +75,10 @@ function setTrackedWindowLocation(overrides: Partial<Location>) {
   return hrefWrites;
 }
 
-describe('axios 401 interceptor — Authorization header guard', () => {
-  it('skips refresh and rejects when Authorization header is cleared', async () => {
+describe('axios 401 interceptor — cookie-session redirect to SPA login', () => {
+  it('redirects to /login?redirect_to=... on a 401 from a regular API request', async () => {
     expect.assertions(1);
-    setTokenHeader(undefined);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/messages', headers: {} },
-    });
-
-    try {
-      await axios.get('/api/messages');
-    } catch {
-      // expected rejection
-    }
-
-    expect(mockAdapter).toHaveBeenCalledTimes(1);
-  });
-
-  it('attempts refresh on shared link page even without Authorization header', async () => {
-    expect.assertions(2);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/share/abc123', method: 'get', headers: {} },
-    });
-
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: 'new-token' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
-
-    mockAdapter.mockResolvedValueOnce({
-      data: { sharedLink: {} },
-      status: 200,
-      headers: {},
-      config: {},
-    });
-
-    try {
-      await axios.get('/api/share/abc123');
-    } catch {
-      // may reject depending on exact flow
-    }
-
-    expect(mockAdapter.mock.calls.length).toBe(3);
-
-    const refreshCall = mockAdapter.mock.calls[1];
-    expect(refreshCall[0].url).toContain('api/auth/refresh');
-  });
-
-  it('attempts refresh for the share fork POST even without Authorization header', async () => {
-    expect.assertions(2);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/share/abc123/fork', method: 'post', headers: {} },
-    });
-
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: 'new-token' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
-
-    mockAdapter.mockResolvedValueOnce({
-      data: { conversation: {}, messages: [] },
-      status: 201,
-      headers: {},
-      config: {},
-    });
-
-    try {
-      await axios.post('/api/share/abc123/fork');
-    } catch {
-      // may reject depending on exact flow
-    }
-
-    expect(mockAdapter.mock.calls.length).toBe(3);
-    expect(mockAdapter.mock.calls[1][0].url).toContain('api/auth/refresh');
-  });
-
-  it('does not refresh or redirect for unrelated 401s on public shared link pages', async () => {
-    expect.assertions(2);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/mcp/servers', headers: {} },
-    });
-
-    try {
-      await axios.get('/api/mcp/servers');
-    } catch {
-      // expected rejection
-    }
-
-    expect(mockAdapter).toHaveBeenCalledTimes(1);
-    expect(window.location.href).toBe('http://localhost/share/abc123');
-  });
-
-  it('does not treat nested share routes as public shared link pages', async () => {
-    expect.assertions(1);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/foo/share/abc123',
-      pathname: '/foo/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/share/abc123', method: 'get', headers: {} },
-    });
-
-    try {
-      await axios.get('/api/share/abc123');
-    } catch {
-      // expected rejection
-    }
-
-    expect(mockAdapter).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not treat nested API share paths as shared message requests', async () => {
-    expect.assertions(1);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/foo/api/share/abc123', method: 'get', headers: {} },
-    });
-
-    try {
-      await axios.get('/foo/api/share/abc123');
-    } catch {
-      // expected rejection
-    }
-
-    expect(mockAdapter).toHaveBeenCalledTimes(1);
-  });
-
-  it('does not bypass guard when share/ appears only in query params', async () => {
-    expect.assertions(1);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/c/chat?ref=share/token',
-      pathname: '/c/chat',
-      search: '?ref=share/token',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/messages', headers: {} },
-    });
-
-    try {
-      await axios.get('/api/messages');
-    } catch {
-      // expected rejection
-    }
-
-    expect(mockAdapter).toHaveBeenCalledTimes(1);
-  });
-
-  it('redirects to login with redirect_to when unauthenticated on share page and refresh fails', async () => {
-    expect.assertions(1);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/share/abc123', method: 'get', headers: {} },
-    });
-
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: '' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
-
-    try {
-      await axios.get('/api/share/abc123');
-    } catch {
-      // expected rejection
-    }
-
-    expect(window.location.href).toBe('/login?redirect_to=%2Fshare%2Fabc123');
-  });
-
-  it('redirects to login when the share fork refresh itself fails (stale session)', async () => {
-    expect.assertions(1);
-    setTokenHeader(undefined);
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/share/abc123/fork', method: 'post', headers: {} },
-    });
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 403 },
-      config: { url: '/api/auth/refresh', method: 'post', headers: {} },
-    });
-
-    try {
-      await axios.post('/api/share/abc123/fork');
-    } catch {
-      // expected rejection
-    }
-
-    expect(window.location.href).toBe('/login?redirect_to=%2Fshare%2Fabc123');
-  });
-
-  it('redirects to login with redirect_to when authenticated and refresh returns no token on share page', async () => {
-    expect.assertions(1);
-    setTokenHeader('some-token');
-
-    setWindowLocation({
-      href: 'http://localhost/share/abc123',
-      pathname: '/share/abc123',
-      search: '',
-      hash: '',
-    } as Partial<Location>);
-
-    mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/share/abc123', method: 'get', headers: {} },
-    });
-
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: '' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
-
-    try {
-      await axios.get('/api/share/abc123');
-    } catch {
-      // expected rejection
-    }
-
-    expect(window.location.href).toBe('/login?redirect_to=%2Fshare%2Fabc123');
-  });
-
-  it('redirects to login with redirect_to when refresh returns no token on regular page', async () => {
-    expect.assertions(1);
-    setTokenHeader('some-token');
-
-    setWindowLocation({
+    const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/c/some-conversation',
       pathname: '/c/some-conversation',
       search: '',
@@ -438,27 +90,130 @@ describe('axios 401 interceptor — Authorization header guard', () => {
       config: { url: '/api/messages', headers: {} },
     });
 
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: '' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
+    await axios.get('/api/messages').catch(() => undefined);
 
-    try {
-      await axios.get('/api/messages');
-    } catch {
-      // expected rejection
-    }
-
-    expect(window.location.href).toBe('/login?redirect_to=%2Fc%2Fsome-conversation');
+    expect(hrefWrites).toEqual(['/login?redirect_to=%2Fc%2Fsome-conversation']);
   });
 
-  it('redirects to plain /login without redirect_to when already on a login path', async () => {
+  it('redirects to plain /login when the current path is the root', async () => {
     expect.assertions(1);
-    setTokenHeader('some-token');
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/',
+      pathname: '/',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
 
-    setWindowLocation({
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401 },
+      config: { url: '/api/messages', headers: {} },
+    });
+
+    await axios.get('/api/messages').catch(() => undefined);
+
+    expect(hrefWrites).toEqual(['/login']);
+  });
+
+  it('includes search params and hash in the redirect_to', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/c/abc?model=gpt-4#section',
+      pathname: '/c/abc',
+      search: '?model=gpt-4',
+      hash: '#section',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401 },
+      config: { url: '/api/messages', headers: {} },
+    });
+
+    await axios.get('/api/messages').catch(() => undefined);
+
+    expect(hrefWrites[0]).toBe(
+      `/login?redirect_to=${encodeURIComponent('/c/abc?model=gpt-4#section')}`,
+    );
+  });
+
+  it('redirects to /login?redirect_to=... on a 401 from a share-page data request', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/share/abc123',
+      pathname: '/share/abc123',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401 },
+      config: { url: '/api/share/abc123', method: 'get', headers: {} },
+    });
+
+    await axios.get('/api/share/abc123').catch(() => undefined);
+
+    expect(hrefWrites).toEqual(['/login?redirect_to=%2Fshare%2Fabc123']);
+  });
+
+  it('does not redirect when the 401 is from an auth endpoint (login)', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/c/chat',
+      pathname: '/c/chat',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401 },
+      config: { url: '/api/auth/login', headers: {} },
+    });
+
+    await axios.post('/api/auth/login').catch(() => undefined);
+
+    expect(hrefWrites).toHaveLength(0);
+  });
+
+  it('does not redirect when the 401 is from the refresh endpoint', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/c/chat',
+      pathname: '/c/chat',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401 },
+      config: { url: '/api/auth/refresh', headers: {} },
+    });
+
+    await axios.post('/api/auth/refresh').catch(() => undefined);
+
+    expect(hrefWrites).toHaveLength(0);
+  });
+
+  it('does not redirect when already on a login route (avoids reload loop)', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/login',
+      pathname: '/login',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
+
+    mockAdapter.mockRejectedValueOnce({
+      response: { status: 401 },
+      config: { url: '/api/messages', headers: {} },
+    });
+
+    await axios.get('/api/messages').catch(() => undefined);
+
+    expect(hrefWrites).toHaveLength(0);
+  });
+
+  it('does not redirect when already on a /login/2fa route', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/login/2fa',
       pathname: '/login/2fa',
       search: '',
@@ -470,125 +225,48 @@ describe('axios 401 interceptor — Authorization header guard', () => {
       config: { url: '/api/messages', headers: {} },
     });
 
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: '' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
+    await axios.get('/api/messages').catch(() => undefined);
 
-    try {
-      await axios.get('/api/messages');
-    } catch {
-      // expected rejection
-    }
-
-    expect(window.location.href).toBe('/login');
+    expect(hrefWrites).toHaveLength(0);
   });
 
-  it('attempts refresh when Authorization header is present', async () => {
-    expect.assertions(2);
-    setTokenHeader('valid-token');
+  it('does not redirect on non-401 errors', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/c/chat',
+      pathname: '/c/chat',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
 
     mockAdapter.mockRejectedValueOnce({
-      response: { status: 401 },
-      config: { url: '/api/messages', headers: {}, _retry: false },
+      response: { status: 500 },
+      config: { url: '/api/messages', headers: {} },
     });
 
-    mockAdapter.mockResolvedValueOnce({
-      data: { token: 'new-token' },
-      status: 200,
-      headers: {},
-      config: {},
-    });
+    await axios.get('/api/messages').catch(() => undefined);
 
-    mockAdapter.mockResolvedValueOnce({
-      data: { messages: [] },
-      status: 200,
-      headers: {},
-      config: {},
-    });
-
-    try {
-      await axios.get('/api/messages');
-    } catch {
-      // may reject depending on exact flow
-    }
-
-    expect(mockAdapter.mock.calls.length).toBe(3);
-
-    const refreshCall = mockAdapter.mock.calls[1];
-    expect(refreshCall[0].url).toContain('api/auth/refresh');
+    expect(hrefWrites).toHaveLength(0);
   });
 
-  it('coalesces concurrent 401 responses into one refresh and retries with the new token', async () => {
-    expect.assertions(3);
-    setTokenHeader('expired-token');
+  it('does not redirect on network errors (no response object)', async () => {
+    expect.assertions(1);
+    const hrefWrites = setTrackedWindowLocation({
+      href: 'http://localhost/c/chat',
+      pathname: '/c/chat',
+      search: '',
+      hash: '',
+    } as Partial<Location>);
 
-    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
-      if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: 'new-token' });
-      }
-      if (config._retry === true) {
-        return createAdapterResponse(config, { ok: true });
-      }
-      return create401Error(config);
-    });
+    mockAdapter.mockRejectedValueOnce(new Error('Network Error'));
 
-    const responses = await Promise.all([
-      axios.get('/api/messages'),
-      axios.get('/api/convos'),
-      axios.get('/api/files'),
-    ]);
+    await axios.get('/api/messages').catch(() => undefined);
 
-    expect(responses.map((response) => response.data)).toEqual([
-      { ok: true },
-      { ok: true },
-      { ok: true },
-    ]);
-
-    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
-    expect(
-      mockAdapter.mock.calls
-        .filter(([config]) => (config as RetryableAdapterConfig)._retry === true)
-        .every(([config]) => config.headers?.Authorization === 'Bearer new-token'),
-    ).toBe(true);
+    expect(hrefWrites).toHaveLength(0);
   });
 
-  it('holds new requests behind an in-flight auth recovery', async () => {
-    expect.assertions(4);
-    setTokenHeader('expired-token');
-    const refresh = createDeferred<string>();
-
-    mockAdapter.mockImplementation((config: RetryableAdapterConfig) => {
-      if (config.url?.includes('/api/auth/refresh') === true) {
-        return refresh.promise.then((token) => createAdapterResponse(config, { token }));
-      }
-      if (config.url === '/api/messages' && config._retry !== true) {
-        return create401Error(config);
-      }
-      return createAdapterResponse(config, { ok: true });
-    });
-
-    const firstRequest = axios.get('/api/messages');
-    await waitForAdapterCall('/api/auth/refresh');
-
-    const secondRequest = axios.get('/api/projects');
-    await Promise.resolve();
-
-    expect(getCallsForUrl('/api/projects')).toHaveLength(0);
-
-    refresh.resolve('new-token');
-    const responses = await Promise.all([firstRequest, secondRequest]);
-    expect(responses.map((response) => response.data)).toEqual([{ ok: true }, { ok: true }]);
-
-    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
-    expect(getCallsForUrl('/api/projects')[0][0].headers?.Authorization).toBe('Bearer new-token');
-  });
-
-  it('redirects once when a burst of 401s cannot refresh a token', async () => {
-    expect.assertions(3);
-    setTokenHeader('expired-token');
+  it('deduplicates concurrent 401s into a single redirect', async () => {
+    expect.assertions(2);
     const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/c/race',
       pathname: '/c/race',
@@ -597,9 +275,6 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     } as Partial<Location>);
 
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
-      if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: '' });
-      }
       return create401Error(config);
     });
 
@@ -609,14 +284,12 @@ describe('axios 401 interceptor — Authorization header guard', () => {
       axios.get('/api/files'),
     ]);
 
-    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
     expect(hrefWrites).toHaveLength(1);
     expect(hrefWrites[0]).toBe('/login?redirect_to=%2Fc%2Frace');
   });
 
   it('keeps redirect deduping when the storage timestamp is corrupted', async () => {
-    expect.assertions(2);
-    setTokenHeader('expired-token');
+    expect.assertions(1);
     const hrefWrites = setTrackedWindowLocation({
       href: 'http://localhost/c/race',
       pathname: '/c/race',
@@ -625,9 +298,6 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     } as Partial<Location>);
 
     mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
-      if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: '' });
-      }
       return create401Error(config);
     });
 
@@ -635,45 +305,6 @@ describe('axios 401 interceptor — Authorization header guard', () => {
     window.localStorage.setItem('librechat.auth.redirect.startedAt', 'not-a-number');
     await axios.get('/api/convos').catch(() => undefined);
 
-    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
     expect(hrefWrites).toEqual(['/login?redirect_to=%2Fc%2Frace']);
-  });
-
-  it('refreshes a near-expiry bearer token before sending a request', async () => {
-    expect.assertions(4);
-    setTokenHeader(createJwt(Date.now() + 60_000));
-
-    mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
-      if (config.url?.includes('/api/auth/refresh') === true) {
-        return createAdapterResponse(config, { token: 'fresh-token' });
-      }
-      return createAdapterResponse(config, { ok: true });
-    });
-
-    const response = await axios.get('/api/messages');
-
-    expect(response.data).toEqual({ ok: true });
-
-    expect(mockAdapter.mock.calls[0][0].url).toContain('/api/auth/refresh');
-    expect(mockAdapter.mock.calls[1][0].url).toBe('/api/messages');
-    expect(mockAdapter.mock.calls[1][0].headers?.Authorization).toBe('Bearer fresh-token');
-  });
-
-  it('does not wait on the in-flight recovery when the refresh request itself fails', async () => {
-    expect.assertions(3);
-    setTokenHeader(createJwt(Date.now() + 60_000));
-
-    mockAdapter.mockImplementation((config: InternalAxiosRequestConfig) => {
-      if (config.url?.includes('/api/auth/refresh') === true) {
-        return create401Error(config);
-      }
-      return createAdapterResponse(config, { ok: true });
-    });
-
-    const response = await axios.get('/api/messages');
-
-    expect(response.data).toEqual({ ok: true });
-    expect(getCallsForUrl('/api/auth/refresh')).toHaveLength(1);
-    expect(getCallsForUrl('/api/messages')).toHaveLength(1);
   });
 });

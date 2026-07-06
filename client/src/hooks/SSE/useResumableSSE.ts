@@ -449,7 +449,7 @@ export default function useResumableSSE(
   const queryClient = useQueryClient();
   const setActiveRunId = useSetRecoilState(store.activeRunFamily(runIndex));
 
-  const { token, isAuthenticated } = useAuthContext();
+  const { isAuthenticated } = useAuthContext();
   const { setMessages, getMessages, setConversation, setIsSubmitting, newConversation } =
     chatHelpers;
 
@@ -644,7 +644,7 @@ export default function useResumableSSE(
       logger.log('ResumableSSE', 'Subscribing to stream:', url, { isResume });
 
       const sse = new SSE(url, {
-        headers: { Authorization: `Bearer ${token}` },
+        headers: {},
         method: 'GET',
         withCredentials: true,
       });
@@ -1044,9 +1044,7 @@ export default function useResumableSSE(
             if (!newToken) {
               throw new Error('Token refresh failed.');
             }
-            sse.headers = {
-              Authorization: `Bearer ${newToken}`,
-            };
+            sse.headers = {};
             request.dispatchTokenUpdatedEvent(newToken);
             sse.stream();
             return;
@@ -1227,7 +1225,6 @@ export default function useResumableSSE(
       }
     },
     [
-      token,
       setAbortScroll,
       setActiveRunId,
       setShowStopButton,

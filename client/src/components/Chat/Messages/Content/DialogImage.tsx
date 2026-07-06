@@ -57,7 +57,7 @@ export default function DialogImage({
       return cached;
     }
     try {
-      const response = await fetch(url, { method: 'HEAD' });
+      const response = await fetch(url, { method: 'HEAD', credentials: 'include' });
       const contentLength = response.headers.get('Content-Length');
 
       if (contentLength) {
@@ -67,7 +67,7 @@ export default function DialogImage({
         return result;
       }
 
-      const fullResponse = await fetch(url);
+      const fullResponse = await fetch(url, { credentials: 'include' });
       const blob = await fullResponse.blob();
       const result = formatFileSize(blob.size);
       imageSizeCache.set(url, result);

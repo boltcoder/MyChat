@@ -6,17 +6,17 @@ describe('setTokenHeader', () => {
     delete axios.defaults.headers.common['Authorization'];
   });
 
-  it('sets the Authorization header with a Bearer token', () => {
+  it('is a no-op — does not set the Authorization header (cookie carries auth)', () => {
     setTokenHeader('my-token');
-    expect(axios.defaults.headers.common['Authorization']).toBe('Bearer my-token');
-    expect(getTokenHeader()).toBe('Bearer my-token');
-  });
-
-  it('deletes the Authorization header when called with undefined', () => {
-    axios.defaults.headers.common['Authorization'] = 'Bearer old-token';
-    setTokenHeader(undefined);
     expect(axios.defaults.headers.common['Authorization']).toBeUndefined();
     expect(getTokenHeader()).toBeUndefined();
+  });
+
+  it('is a no-op — does not delete an existing Authorization header', () => {
+    axios.defaults.headers.common['Authorization'] = 'Bearer old-token';
+    setTokenHeader(undefined);
+    expect(axios.defaults.headers.common['Authorization']).toBe('Bearer old-token');
+    expect(getTokenHeader()).toBe('Bearer old-token');
   });
 
   it('is a no-op when clearing an already absent header', () => {

@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
 
 import type { TAuthConfig } from '~/common';
+import type * as t from 'librechat-data-provider';
 
 import { AuthContextProvider, useAuthContext } from '../AuthContext';
 import { SESSION_KEY } from '~/utils';
@@ -19,11 +20,15 @@ jest.mock('react-router-dom', () => ({
 }));
 
 const mockApiBaseUrl = jest.fn(() => '');
+const mockRequestGet = jest.fn();
 
 jest.mock('librechat-data-provider', () => ({
   ...jest.requireActual('librechat-data-provider'),
   setTokenHeader: jest.fn(),
   apiBaseUrl: () => mockApiBaseUrl(),
+  request: {
+    get: (...args: unknown[]) => mockRequestGet(...(args as [string])),
+  },
 }));
 
 let mockCapturedLoginOptions: {
@@ -36,7 +41,15 @@ let mockCapturedLogoutOptions: {
   onError: (...args: unknown[]) => void;
 };
 
-const mockRefreshMutate = jest.fn();
+let mockUserQueryReturnValue: {
+  data: t.TUser | undefined;
+  isError: boolean;
+  error: Error | null;
+} = {
+  data: undefined,
+  isError: false,
+  error: null,
+};
 
 jest.mock('~/data-provider', () => ({
   useLoginUserMutation: jest.fn(
@@ -57,12 +70,7 @@ jest.mock('~/data-provider', () => ({
       return { mutate: jest.fn() };
     },
   ),
-  useRefreshTokenMutation: jest.fn(() => ({ mutate: mockRefreshMutate })),
-  useGetUserQuery: jest.fn(() => ({
-    data: undefined,
-    isError: false,
-    error: null,
-  })),
+  useGetUserQuery: jest.fn(() => mockUserQueryReturnValue),
   useGetRole: jest.fn(() => ({ data: null })),
   useListRoles: jest.fn(() => ({ data: undefined })),
 }));
@@ -98,7 +106,7 @@ function renderProvider() {
   );
 }
 
-/** Renders without test:true so silentRefresh actually runs */
+/** Renders without test:true so the session check actually runs */
 function renderProviderLive() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
@@ -121,6 +129,8 @@ describe('AuthContextProvider — login onError redirect handling', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     window.history.replaceState({}, '', '/login');
+    mockRequestGet.mockResolvedValue({});
+    mockUserQueryReturnValue = { data: undefined, isError: false, error: null };
   });
 
   afterEach(() => {
@@ -192,18 +202,18 @@ describe('AuthContextProvider — login onError redirect handling', () => {
 });
 
 describe('AuthContextProvider — logout onSuccess/onError handling', () => {
-  const mockSetTokenHeader = jest.requireMock('librechat-data-provider').setTokenHeader;
-
   beforeEach(() => {
     jest.clearAllMocks();
     window.history.replaceState({}, '', '/c/some-chat');
+    mockRequestGet.mockResolvedValue({});
+    mockUserQueryReturnValue = { data: undefined, isError: false, error: null };
   });
 
   afterEach(() => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('calls window.location.replace and setTokenHeader(undefined) when redirect is present', () => {
+  it('calls window.location.replace when redirect is present', () => {
     const replaceSpy = jest.spyOn(window.location, 'replace').mockImplementation(() => {});
 
     renderProvider();
@@ -216,10 +226,9 @@ describe('AuthContextProvider — logout onSuccess/onError handling', () => {
     });
 
     expect(replaceSpy).toHaveBeenCalledWith('https://idp.example.com/logout?id_token_hint=abc');
-    expect(mockSetTokenHeader).toHaveBeenCalledWith(undefined);
   });
 
-  it('does not call window.location.replace when redirect is absent', async () => {
+  it('does not call window.location.replace when redirect is absent', () => {
     const replaceSpy = jest.spyOn(window.location, 'replace').mockImplementation(() => {});
 
     renderProvider();
@@ -231,11 +240,11 @@ describe('AuthContextProvider — logout onSuccess/onError handling', () => {
     expect(replaceSpy).not.toHaveBeenCalled();
   });
 
-  it('does not trigger silentRefresh after OIDC redirect', () => {
+  it('does not trigger a session check after OIDC redirect', async () => {
     const replaceSpy = jest.spyOn(window.location, 'replace').mockImplementation(() => {});
 
     renderProviderLive();
-    mockRefreshMutate.mockClear();
+    mockRequestGet.mockClear();
 
     act(() => {
       mockCapturedLogoutOptions.onSuccess({
@@ -245,14 +254,16 @@ describe('AuthContextProvider — logout onSuccess/onError handling', () => {
     });
 
     expect(replaceSpy).toHaveBeenCalled();
-    expect(mockRefreshMutate).not.toHaveBeenCalled();
+    expect(mockRequestGet).not.toHaveBeenCalled();
   });
 });
 
-describe('AuthContextProvider — silentRefresh post-login redirect', () => {
+describe('AuthContextProvider — session check post-login redirect', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     sessionStorage.clear();
+    mockRequestGet.mockResolvedValue({});
+    mockUserQueryReturnValue = { data: undefined, isError: false, error: null };
   });
 
   afterEach(() => {
@@ -260,168 +271,59 @@ describe('AuthContextProvider — silentRefresh post-login redirect', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('navigates to stored sessionStorage redirect after successful token refresh', () => {
-    jest.useFakeTimers();
+  it('navigates to stored sessionStorage redirect after successful session check', async () => {
     sessionStorage.setItem(SESSION_KEY, '/c/new?endpoint=bedrock&model=claude-sonnet-4-6');
 
     renderProviderLive();
 
-    expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'new-token' });
-    });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     expect(mockNavigate).toHaveBeenCalledWith('/c/new?endpoint=bedrock&model=claude-sonnet-4-6', {
       replace: true,
     });
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
-    jest.useRealTimers();
   });
 
-  it('navigates to current URL when no stored redirect exists', () => {
-    jest.useFakeTimers();
+  it('navigates to current URL when no stored redirect exists', async () => {
     window.history.replaceState({}, '', '/c/new');
 
     renderProviderLive();
 
-    expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'new-token' });
-    });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
-    jest.useRealTimers();
   });
 
-  it('does not re-trigger silentRefresh after successful redirect', () => {
-    jest.useFakeTimers();
-    sessionStorage.setItem(SESSION_KEY, '/c/abc?endpoint=bedrock');
-
-    renderProviderLive();
-
-    expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-    mockRefreshMutate.mockClear();
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'new-token' });
-    });
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-
-    expect(mockNavigate).toHaveBeenCalledTimes(1);
-    expect(mockNavigate).toHaveBeenCalledWith('/c/abc?endpoint=bedrock', { replace: true });
-    expect(mockRefreshMutate).not.toHaveBeenCalled();
-    jest.useRealTimers();
-  });
-
-  it('falls back to current URL for unsafe stored redirect', () => {
-    jest.useFakeTimers();
+  it('falls back to current URL for unsafe stored redirect', async () => {
     window.history.replaceState({}, '', '/c/new');
     sessionStorage.setItem(SESSION_KEY, 'https://evil.com/steal');
 
     renderProviderLive();
 
-    expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'new-token' });
-    });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     expect(mockNavigate).toHaveBeenCalledWith('/c/new', { replace: true });
     expect(mockNavigate).not.toHaveBeenCalledWith('https://evil.com/steal', expect.anything());
     expect(sessionStorage.getItem(SESSION_KEY)).toBeNull();
-    jest.useRealTimers();
-  });
-});
-
-describe('AuthContextProvider — silentRefresh subdirectory deployment', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-    sessionStorage.clear();
-    mockApiBaseUrl.mockReturnValue('/chat');
   });
 
-  afterEach(() => {
-    mockApiBaseUrl.mockReturnValue('');
-    sessionStorage.clear();
-    window.history.replaceState({}, '', '/');
-  });
-
-  it('strips base path from window.location.pathname before navigating (prevents /chat/chat doubling)', () => {
-    jest.useFakeTimers();
-    window.history.replaceState({}, '', '/chat/c/abc123?model=gpt-4');
+  it('does not navigate when the session check fails (interceptor handles redirect)', async () => {
+    window.history.replaceState({}, '', '/c/some-chat');
+    mockRequestGet.mockRejectedValueOnce(new Error('401'));
 
     renderProviderLive();
 
-    expect(mockRefreshMutate).toHaveBeenCalledTimes(1);
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'new-token' });
-    });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
-    expect(mockNavigate).toHaveBeenCalledWith('/c/abc123?model=gpt-4', { replace: true });
-    expect(mockNavigate).not.toHaveBeenCalledWith(
-      expect.stringContaining('/chat/c/'),
-      expect.anything(),
-    );
-    jest.useRealTimers();
-  });
-
-  it('falls back to root when window.location.pathname equals the base path', () => {
-    jest.useFakeTimers();
-    window.history.replaceState({}, '', '/chat');
-
-    renderProviderLive();
-
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'new-token' });
-    });
-    act(() => {
-      jest.advanceTimersByTime(100);
-    });
-
-    expect(mockNavigate).toHaveBeenCalledWith('/', { replace: true });
-    jest.useRealTimers();
+    expect(mockNavigate).not.toHaveBeenCalled();
   });
 });
 
@@ -429,6 +331,8 @@ describe('AuthContextProvider — logout error handling', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     window.history.replaceState({}, '', '/c/some-chat');
+    mockRequestGet.mockResolvedValue({});
+    mockUserQueryReturnValue = { data: undefined, isError: false, error: null };
   });
 
   afterEach(() => {
@@ -463,6 +367,7 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     sessionStorage.clear();
+    mockRequestGet.mockResolvedValue({});
   });
 
   afterEach(() => {
@@ -470,46 +375,42 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('calls useGetRole with the custom role name and enabled: true for custom role users', () => {
-    jest.useFakeTimers();
+  it('calls useGetRole with the custom role name and enabled: true for custom role users', async () => {
+    mockUserQueryReturnValue = {
+      data: { id: '1', role: 'STAFF' } as t.TUser,
+      isError: false,
+      error: null,
+    };
 
     renderProviderLive();
 
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'STAFF' }, token: 'tok' });
+    await act(async () => {
+      await Promise.resolve();
     });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     const staffCalls = mockUseGetRole.mock.calls.filter(([name]: [string]) => name === 'STAFF');
     expect(staffCalls.length).toBeGreaterThan(0);
     const lastStaffCall = staffCalls[staffCalls.length - 1];
     expect(lastStaffCall[1]).toEqual(expect.objectContaining({ enabled: true }));
-
-    jest.useRealTimers();
   });
 
-  it('calls useGetRole with enabled: false for USER role users', () => {
-    jest.useFakeTimers();
+  it('calls useGetRole with enabled: false for USER role users', async () => {
+    mockUserQueryReturnValue = {
+      data: { id: '1', role: 'USER' } as t.TUser,
+      isError: false,
+      error: null,
+    };
 
     renderProviderLive();
 
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'USER' }, token: 'tok' });
+    await act(async () => {
+      await Promise.resolve();
     });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     const sentinelCalls = mockUseGetRole.mock.calls.filter(([name]: [string]) => name === '_');
@@ -517,25 +418,22 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
     for (const call of sentinelCalls) {
       expect(call[1]).toEqual(expect.objectContaining({ enabled: false }));
     }
-
-    jest.useRealTimers();
   });
 
-  it('calls useGetRole with enabled: false for ADMIN role users', () => {
-    jest.useFakeTimers();
+  it('calls useGetRole with enabled: false for ADMIN role users', async () => {
+    mockUserQueryReturnValue = {
+      data: { id: '1', role: 'ADMIN' } as t.TUser,
+      isError: false,
+      error: null,
+    };
 
     renderProviderLive();
 
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'ADMIN' }, token: 'tok' });
+    await act(async () => {
+      await Promise.resolve();
     });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     const sentinelCalls = mockUseGetRole.mock.calls.filter(([name]: [string]) => name === '_');
@@ -543,12 +441,14 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
     for (const call of sentinelCalls) {
       expect(call[1]).toEqual(expect.objectContaining({ enabled: false }));
     }
-
-    jest.useRealTimers();
   });
 
-  it('includes custom role data in the roles context map when loaded', () => {
-    jest.useFakeTimers();
+  it('includes custom role data in the roles context map when loaded', async () => {
+    mockUserQueryReturnValue = {
+      data: { id: '1', role: 'STAFF' } as t.TUser,
+      isError: false,
+      error: null,
+    };
     mockUseGetRole.mockImplementation((name: string, opts?: { enabled?: boolean }) => {
       if (name === 'STAFF' && opts?.enabled) {
         return { data: staffPermissions };
@@ -558,16 +458,11 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
 
     const { getByTestId } = renderProviderLive();
 
-    const [, refreshOptions] = mockRefreshMutate.mock.calls[0] as [
-      unknown,
-      { onSuccess: (data: unknown) => void },
-    ];
-
-    act(() => {
-      refreshOptions.onSuccess({ user: { id: '1', role: 'STAFF' }, token: 'tok' });
+    await act(async () => {
+      await Promise.resolve();
     });
-    act(() => {
-      jest.advanceTimersByTime(100);
+    await act(async () => {
+      await Promise.resolve();
     });
 
     const rolesAttr = getByTestId('consumer').getAttribute('data-roles') ?? '{}';
@@ -576,6 +471,5 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
     expect(roles.STAFF).toEqual(staffPermissions);
 
     mockUseGetRole.mockReturnValue({ data: null });
-    jest.useRealTimers();
   });
 });
